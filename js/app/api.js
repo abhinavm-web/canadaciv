@@ -62,16 +62,24 @@ const DEBOUNCE_MS = 350;
  * Returns {schedule(), soon(), flush(), applyCurrent(initial), register(key, {get, set}) → unregister, value(key)}.
  *   get() → string | null   the key's current value (null = leave it out of the hash)
  *   set(value | null)       apply a value from the URL (on load, Back/Forward, a pasted link); null = absent.
- *   A key registered after the page loaded gets set(value) once, right away (in a microtask), if the current
- *   hash has it.
+ *   A key registered after the page loaded gets set(value) once, right away (in a microtask), if the page's
+ *   link had it.
+ *
+ * Extensions install after the first frame, and over a slow network that can be after the hash is first rewritten
+ * (the map applies city= and the camera settles before, say, the City View's scripts arrive). So the keys of the
+ * page's own link that no extension has registered yet are `pending`: they stay in the hash as they were until an
+ * extension registers them (and gets their value) or until release() says every extension has installed; without
+ * this a link such as #city=462&view=city lost its view= before the City View could read it.
  */
 export function createHashState(opts) {
   const extras = new Map(); // key -> {get, set}
+  const pending = new Map(); // key -> value: the page link's extension keys not registered yet
   let timer = 0;
   let lastWritten = location.hash;
   let applying = false;
 
   const params = (hash) => new URLSearchParams(String(hash || "").replace(/^#/, ""));
+  for (const [k, v] of params(location.hash)) if (!CORE_KEYS.has(k) && v !== "") pending.set(k, v);
   const readExtras = () => {
     const out = [];
     for (const [key, h] of extras) {
@@ -83,6 +91,7 @@ export function createHashState(opts) {
       }
       if (v != null && v !== "") out.push([key, String(v)]);
     }
+    for (const [key, v] of pending) if (!extras.has(key)) out.push([key, v]); // kept for an extension still loading
     return out;
   };
   const format = (core, ex) => {
@@ -94,7 +103,7 @@ export function createHashState(opts) {
   const sig = (core, ex) => `${core.lens || ""}|${core.city || ""}|${core.state || ""}|${ex.map((e) => e.join("=")).join("&")}`;
   const hashSig = (hash) => {
     const p = params(hash);
-    const ex = [...extras.keys()].filter((k) => p.get(k)).map((k) => [k, p.get(k)]);
+    const ex = [...new Set([...extras.keys(), ...pending.keys()])].filter((k) => p.get(k)).map((k) => [k, p.get(k)]);
     return sig(parseHash(hash), ex);
   };
   let entrySig = hashSig(location.hash);
@@ -160,7 +169,9 @@ export function createHashState(opts) {
     if (CORE_KEYS.has(key)) throw new Error(`hash key "${key}" is reserved`);
     if (!h || typeof h.get !== "function" || typeof h.set !== "function") throw new Error("hash.register needs {get, set}");
     extras.set(key, h);
-    const v = params(location.hash).get(key);
+    // The page link's value (kept while the extension was loading), else what the hash holds now.
+    const v = pending.has(key) ? pending.get(key) : params(location.hash).get(key);
+    pending.delete(key);
     if (v != null) {
       queueMicrotask(() => {
         if (extras.get(key) !== h) return;
@@ -187,6 +198,12 @@ export function createHashState(opts) {
     },
     applyCurrent,
     register,
+    /** Every extension has installed: link keys nobody registered are dropped from the hash from now on. */
+    release() {
+      if (!pending.size) return;
+      pending.clear();
+      schedule();
+    },
     flush() {
       clearTimeout(timer);
       write(true);
