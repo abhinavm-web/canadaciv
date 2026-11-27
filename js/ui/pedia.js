@@ -49,7 +49,9 @@ export function initPedia(data) {
       ${h2("y-production", "⚙️", "Yields")}
       <p>Strategy-game yields mapped onto real measures. <b>Gold is GDP</b> at basic prices, current dollars, from
       Statistics Canada: by province and territory, and by census metropolitan area. Statistics Canada publishes no GDP
-      for census divisions or census agglomerations, so those stay Pending instead of being split from a province.</p>
+      for census divisions or census agglomerations, so those stay Pending instead of being split from a province. The
+      other four yields <b>count workers</b> by industry where they live, as in the U.S. map: the employed labour force of
+      the 2021 Census by NAICS sector (reference week in May 2021).</p>
       <table>${data.nation.yields.map((y) => `<tr><td class="ic" style="color:${esc(y.color)}">${glyph(y, 26)}</td><td><b style="color:${esc(y.color)}">${esc(y.label)}${y.key === "gold" ? " (GDP)" : ""}</b><br>${esc(y.description)}</td></tr>`).join("")}</table>`,
     States: () => `
       ${h2("terrain", "🗺️", "Provinces")}
@@ -64,7 +66,8 @@ export function initPedia(data) {
       const label = { always: "Not published anywhere yet", state_gdp: "Province GDP", districts: "Census divisions without census figures",
         cities: "Cities not placed", state_capitals: "Capitals not marked", sources: "Sources that did not answer",
         city_gdp: "Metro areas without GDP", district_gdp: "Census divisions without GDP", oil_gas: "Oil & gas fields not placed",
-        boundaries: "Boundaries" };
+        boundaries: "Boundaries", district_wellbeing: "Census divisions without wellbeing estimates",
+        not_applicable: "Measures of the U.S. map that do not apply in Canada" };
       const line = (x) => esc(Object.entries(x).filter(([k]) => k !== "why").map(([, v]) => v).join(" · ") + (x.why ? ` — ${x.why}` : ""));
       return `
       ${h2("pedia", "📖", "Pending data")}
