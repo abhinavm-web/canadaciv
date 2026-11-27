@@ -40,7 +40,8 @@ export const CATEGORY_COLOR = {
   education: {
     less_than_hs: "#7a7f88", high_school: "#a88a5a", some_college: "#5f9ac4", bachelors: "#3a6ad0", graduate: "#7a3ac4",
   },
-  nativity: { born_in_state: "#c9a45c", other_state: "#5f9a7a", native_abroad: "#5a8ac0", foreign_born: "#c45a7a" },
+  nativity: { born_in_state: "#c9a45c", other_state: "#5f9a7a", native_abroad: "#5a8ac0", foreign_born: "#c45a7a",
+    canadian: "#c9a45c", immigrant: "#c45a7a", recent_immigrant: "#5f9a7a", temporary: "#5a8ac0" },
 };
 
 const SKIN = "#e9cfa4"; // one parchment tone for every figure: the rows show occupations, ages and journeys, not race
@@ -695,3 +696,9 @@ const PAINT = {
     },
   },
 };
+// Canada's origins row reuses the U.S. figures: non-immigrants carry the home pennant, recent immigrants the
+// suitcase, non-permanent residents the passport and earlier immigrants the globe.
+Object.assign(PAINT.nativity, {
+  canadian: PAINT.nativity.born_in_state, recent_immigrant: PAINT.nativity.other_state,
+  temporary: PAINT.nativity.native_abroad, immigrant: PAINT.nativity.foreign_born,
+});

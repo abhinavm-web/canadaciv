@@ -4,8 +4,9 @@
 // as an error and does not stop the others. Modules are fetched in parallel and installed in list order.
 // layers/: static map layers (roads, rail, ports, forts, wonders, trade routes) and their toggles.
 
-// cityView and advisors read US-only data (ACS citizens, districts, advisors' Census tables); off until ported.
-const MODULES = ["./layers/index.js"];
+// advisors read US-only data (the advisors' Census tables); off until ported. cityView reads citizens.json,
+// districts.json and military.json, built here from the 2021 Census and the Directory of Federal Real Property.
+const MODULES = ["./cityView/index.js", "./layers/index.js"];
 
 export async function installExtensions(app, list = MODULES) {
   // The single-file build registers its extensions in globalThis.__INDIACIV_EXT__ instead of loading them by path.

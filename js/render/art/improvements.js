@@ -547,7 +547,10 @@ export function prepareRoutes(w, trade) {
     seen.set(ca, ia + 1);
     seen.set(cb, ib + 1);
     const idx = Math.max(ia, ib);
-    const bow = (idx % 2 ? -1 : 1) * Math.min(0.42, 0.12 + 0.08 * Math.ceil(idx / 2));
+    // trade.json may ask for every arc on the north side (Canada: south of most routes is the United States),
+    // fanning out by size instead of alternating sides.
+    const bow = trade?.bow === "north" ? Math.min(0.42, 0.1 + 0.06 * idx)
+      : (idx % 2 ? -1 : 1) * Math.min(0.42, 0.12 + 0.08 * Math.ceil(idx / 2));
     const arc = routeArc(grid, ca, cb, bow);
     routes.push({
       route: r, a: za || null, b: zb || null, ...arc, bow,

@@ -14,7 +14,9 @@ const TOGGLES = [
   { id: "roads", label: "Roads", icon: "t-road", def: true, title: "Freeways and main roads (Natural Earth, as map art)", layers: ["roads"] },
   { id: "rail", label: "Railroads", icon: "t-rail", def: true, title: "Main and secondary rail lines (Natural Earth, as map art)", layers: ["rail"] },
   { id: "hubs", label: "Ports & airports", icon: "d-harbor", def: true, title: "Natural Earth ports and airports with scheduled flights (OurAirports)", layers: ["hubs"] },
+  { id: "military", label: "Military", icon: "m-army", def: true, title: "National Defence military properties as forts (Directory of Federal Real Property)", layers: ["forts", "restricted", "plates"] },
   { id: "wonders", label: "Wonders", icon: "w-landmark", def: true, title: "UNESCO World Heritage sites, national parks and leading universities", layers: ["wonders", "protected", "plates"] },
+  { id: "trade", label: "Trade routes", icon: "t-trade", def: false, title: "The 30 largest freight flows between provinces (Canadian Freight Analysis Framework, 2017)", layers: ["trade"] },
 ];
 
 export function install(app) {
@@ -38,7 +40,7 @@ export function install(app) {
     model.setData(name, data);
     app.requestDraw();
   };
-  for (const name of ["infrastructure", "wonders"]) {
+  for (const name of ["infrastructure", "military", "wonders", "trade"]) {
     if (app.data[name] !== undefined) apply(name, app.data[name]);
     else app.loadData(name).then((d) => apply(name, d), (err) => console.warn(`map layers: ${name} failed to load`, err));
   }
