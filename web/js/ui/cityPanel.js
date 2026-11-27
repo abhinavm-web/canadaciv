@@ -36,7 +36,7 @@ export function openCityPanel(city, ctx) {
       hasHousing(city) ? { title: "Amenities &amp; Housing", html: amenities(city, n) + gdpRow(city) }
         : city.gdp != null && { title: "Economy", html: gdpRow(city) },
       ...factSections(city),
-      Object.keys(city.jobs || {}).length && { title: "Workers · Census 2011", html: industries(city, nation) },
+      Object.keys(city.jobs || {}).length && { title: "Workers · Census 2021", html: industries(city, nation) },
     ].filter(Boolean),
     foot: `Source: ${esc(nation.vintage)} (census metropolitan area or agglomeration). GDP is published for census metropolitan areas only (Statistics Canada).`,
     onClose: ctx.onClose,

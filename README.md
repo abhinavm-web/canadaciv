@@ -27,9 +27,13 @@ Statistics Canada's own official estimate, not a projection made here.
   Survey unemployment rate and GDP.
 - **Provinces and territories:** census counts, quarterly population estimates, GDP by industry, Labour Force Survey.
 - **Census divisions:** population, density, growth 2021-2025, income, housing need, unemployment (May 2021), mother
-  tongue, immigrants, Indigenous identity, education.
-- **Lenses:** population, growth, French, immigrants, Indigenous identity, household income, degrees, unemployment,
-  housing cost, core housing need, homeowners, earthquakes, forest, farmland, built-up.
+  tongue, immigrants, Indigenous identity, education, median age, low income, commuting, home value, religion,
+  workers by industry, broadband availability, wellbeing (CCHS) and natural disasters since 2000.
+- **Yields (as in usaciv):** Gold is GDP; Food, Production, Science and Culture count workers by industry where they
+  live (2021 Census, NAICS sectors).
+- **Lenses (26):** population, growth, median age, veterans, French, immigrants, Indigenous identity, household income,
+  home value, low income, unemployment, degrees, broadband, housing cost, core housing need, homeowners, commute,
+  wellbeing, faith, largest religious tradition, disasters, earthquakes, strongest quake, forest, farmland, built-up.
 
 ## Sources
 
@@ -37,14 +41,18 @@ Statistics Canada's own official estimate, not a projection made here.
 | --- | --- | --- |
 | [Statistics Canada 2021 Census boundary files](https://www12.statcan.gc.ca/census-recensement/2021/geo/sip-pis/boundary-limites/index2021-eng.cfm) | Provinces, census divisions, CMAs/CAs, population centres | Statistics Canada Open Licence; read from the geo.statcan.gc.ca map service |
 | [Statistics Canada data tables](https://www150.statcan.gc.ca/n1/en/type/data) | 2021 Census (98-10 series), population estimates (17-10-0009, -0148, -0152), GDP (36-10-0711, 36-10-0468), Labour Force Survey (14-10-0287, 14-10-0459) | Statistics Canada Open Licence; full-table CSV downloads |
-| [ESA WorldCover 2021](https://esa-worldcover.org/) | Land cover, Food (cropland) | CC BY 4.0 (needs `rasterio` at fetch) |
+| [ESA WorldCover 2021](https://esa-worldcover.org/) | Land cover, farmland and forest lenses | CC BY 4.0 (needs `rasterio` at fetch) |
 | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | Elevation | |
 | [Natural Earth](https://www.naturalearthdata.com/) | Neighbours, lakes, rivers, roads, rail, ports | Public domain |
-| [WRI Global Power Plant Database](https://datasets.wri.org/dataset/globalpowerplantdatabase) | Power plants, Production | CC BY 4.0 |
+| [WRI Global Power Plant Database](https://datasets.wri.org/dataset/globalpowerplantdatabase) | Power plants | CC BY 4.0 |
 | [Global Energy Monitor](https://globalenergymonitor.org/) | Coal and iron ore mines, oil and gas fields | CC BY 4.0 |
 | [OurAirports](https://ourairports.com/countries/CA/) | Airports | Public domain |
 | [GeoNames](https://www.geonames.org/) | City points | CC BY 4.0 |
 | [Wikidata](https://www.wikidata.org/) | World Heritage sites, national parks, universities, capitals | CC0 |
+| [2021 Census Profile (SDMX service)](https://api.statcan.gc.ca/census-recensement/profile/sdmx/rest/) | Home values of census divisions | Statistics Canada Open Licence |
+| [Canadian Community Health Survey, table 13-10-0972](https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1310097201) and [health-region correspondence (82-402-X)](https://www150.statcan.gc.ca/n1/en/catalogue/82-402-X) | Wellbeing lens | Statistics Canada Open Licence |
+| [ISED National Broadband Data](https://open.canada.ca/data/en/dataset/00a331db-121b-445d-b119-35dbbe3eedd9) and [pseudo-households](https://open.canada.ca/data/en/dataset/b3a1d603-19ca-466c-ae95-b5185e56addf) | Broadband lens | Open Government Licence – Canada |
+| [Canadian Disaster Database](https://open.canada.ca/data/en/dataset/1c3d15f9-9cfa-4010-8462-0d67e493d9b9) | Disasters lens | Open Government Licence – Canada |
 | [USGS ComCat](https://earthquake.usgs.gov/earthquakes/search/) | Earthquakes | Public domain |
 
 ## Pending (v1)

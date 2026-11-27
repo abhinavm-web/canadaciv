@@ -16,6 +16,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+import re
 import tempfile
 import urllib.request
 import zipfile
@@ -30,6 +31,12 @@ LEVELS = ("2021A000011124", "2021A0002", "2021A0003", "2021S0503", "2021S0504", 
 
 def _tot(v: str) -> bool:
     return v.startswith("Total")
+
+
+_OCC = "Occupation - Broad category - National Occupational Classification (NOC) 2021 (11)"
+_NAICS21 = "Industry - Sectors - North American Industry Classification System (NAICS) 2017 (21)"
+_NAICS122 = "Industry - Subsectors - North American Industry Classification System (NAICS) 2017 (122)"
+_SECTOR = re.compile(r"^\d\d(-\d\d)? ")  # a two-digit NAICS sector ("31-33 Manufacturing"), not a subsector
 
 
 # pid -> (title, filter(row dict) -> keep?)
@@ -72,6 +79,42 @@ TABLES = {
                  and _tot(r["Household type including census family structure (16)"])
                  and _tot(r["Household total income groups (14)"])
                  and r["Shelter cost (12)"] in ("Median shelter cost", "Average shelter cost")),
+    # --- 2021 Census, added to match the U.S. build (jobs, age, low income, faith, commuting, veterans) ---
+    "98100456": ("Place of work status by industry sector, occupation and gender: census divisions",
+                 lambda r: _tot(r["Gender (3)"]) and r["Statistics (3)"] == "Count"
+                 and (_tot(r[_OCC]) or _tot(r[_NAICS21]))),
+    "98100455": ("Place of work status by industry subsector, occupation, age and gender: CMAs and CAs",
+                 lambda r: _tot(r["Gender (3)"]) and _tot(r["Age (15A)"]) and r["Statistics (3)"] == "Count"
+                 and (_tot(r[_NAICS122]) or (_tot(r[_OCC]) and _SECTOR.match(r[_NAICS122]) is not None))),
+    "98100022": ("Age (single years), average and median age: census divisions",
+                 lambda r: r["Census year (2)"] == "2021"),
+    "98100020": ("Age (single years), average and median age: CMAs and CAs",
+                 lambda r: r["Census year (2)"] == "2021"),
+    "98100103": ("Low-income status by age and gender: census divisions",
+                 lambda r: _tot(r["Gender (3a)"]) and r["Year (2)"] == "2020" and _tot(r["Age (8)"])),
+    "98100102": ("Low-income status by age, gender and year: CMAs and CAs",
+                 lambda r: _tot(r["Gender (3a)"]) and r["Year (2)"] == "2020" and _tot(r["Age (15)"])),
+    "98100354": ("Religion by gender and age: census divisions",
+                 lambda r: _tot(r["Age (15C)"]) and _tot(r["Gender (3)"])),
+    "98100342": ("Religion by visible minority and generation status: CMAs and CAs",
+                 lambda r: _tot(r["Generation status (4)"]) and _tot(r["Age (15C)"]) and _tot(r["Gender (3)"])
+                 and r["Statistics (3)"] == "Count"),
+    "98100458": ("Main mode of commuting by commuting duration: census divisions",
+                 lambda r: _tot(r["Time leaving for work (7)"]) and _tot(r["Age (15A)"]) and _tot(r["Gender (3)"])
+                 and r["Statistics (3)"] == "Count"),
+    "98100457": ("Main mode of commuting by commuting duration: CMAs and CAs",
+                 lambda r: _tot(r["Time leaving for work (7)"]) and _tot(r["Age (15A)"]) and _tot(r["Gender (3)"])
+                 and r["Statistics (3)"] == "Count"),
+    "98100386": ("Highest level of education by age and gender: CMAs and CAs",
+                 lambda r: r["Statistics (6B)"] == "Count" and _tot(r["Gender (3)"])
+                 and r["Age (15A)"] in ("Total - Age", "25 to 64 years", "65 years and over")),
+    "98100347": ("Immigrant status and period of immigration: CMAs and CAs",
+                 lambda r: _tot(r["Age (15C)"]) and _tot(r["Gender (3)"])),
+    "98100144": ("Military service status and low-income status: provinces, CMAs and CAs",
+                 lambda r: _tot(r["Economic family characteristics of persons (13)"])
+                 and _tot(r["Highest certificate, diploma or degree (12)"]) and _tot(r["Age (15D)"])
+                 and _tot(r["Gender (3)"]) and r["Statistics (3)"] == "Count"
+                 and _tot(r["Individual low-income status (15)"])),
     "36100711": ("GDP at basic prices, by industry, provinces and territories",
                  lambda r: r["Prices"] == "Current dollars" and r["REF_DATE"] >= "2015"),
     "36100468": ("GDP at basic prices, by census metropolitan area", None),
@@ -89,7 +132,7 @@ TABLES = {
 }
 
 
-ALL_LEVELS = {"98100002", "36100468"}  # municipalities (capitals that are not CMAs or CAs: Iqaluit); CMA GDP
+ALL_LEVELS = {"98100002", "36100468", "98100456"}  # municipalities (capitals that are not CMAs or CAs: Iqaluit); CMA GDP
 # (its CMAs carry the DGUID of the vintage they were last redrawn in: 2011, 2016 or 2021)
 
 
@@ -239,14 +282,14 @@ class StatcanTables(Source):
                     h["owner_share"] = round(own / tot, 4) if tot and own is not None else None
                     h["renter_share"] = round(rent / tot, 4) if tot and rent is not None else None
                 elif ind == "Percent of households in unaffordable housing":
-                    h["unaffordable"] = tot / 100 if tot is not None else None
-                    h["unaffordable_renters"] = rent / 100 if rent is not None else None
+                    h["unaffordable"] = round(tot / 100, 4) if tot is not None else None
+                    h["unaffordable_renters"] = round(rent / 100, 4) if rent is not None else None
                 elif ind == "Percent of households in core housing need":
-                    h["core_need"] = tot / 100 if tot is not None else None
+                    h["core_need"] = round(tot / 100, 4) if tot is not None else None
                 elif ind == "Percent of households in unsuitable housing":
-                    h["crowded"] = tot / 100 if tot is not None else None
+                    h["crowded"] = round(tot / 100, 4) if tot is not None else None
                 elif ind == "Percent of households in inadequate housing":
-                    h["repairs"] = tot / 100 if tot is not None else None
+                    h["repairs"] = round(tot / 100, 4) if tot is not None else None
         out["housing"] = hous
         # labour force (census 2021)
         lab = {}
@@ -257,7 +300,7 @@ class StatcanTables(Source):
             key = {"Unemployment rate": "unemployment", "Participation rate": "participation",
                    "Employment rate": "employment_rate", "Employed": "employed", "In the labour force": "labour_force"}.get(s)
             if key and v is not None:
-                lab.setdefault(d, {})[key] = v / 100 if key.endswith(("ment", "pation", "rate")) and key != "employed" else v
+                lab.setdefault(d, {})[key] = round(v / 100, 4) if key.endswith(("ment", "pation", "rate")) and key != "employed" else v
         out["labour_census"] = lab
         # Indigenous identity
         ind = {}
@@ -297,7 +340,7 @@ class StatcanTables(Source):
                 if v is not None:
                     key = {"English": "english", "French": "french", "Non-official language": "other"}.get(lang)
                     if key:
-                        mt.setdefault(d, {})[key] = v / 100
+                        mt.setdefault(d, {})[key] = round(v / 100, 4)
         out["mother_tongue"] = mt
         # education, 25 to 64
         edu = {}
@@ -308,7 +351,8 @@ class StatcanTables(Source):
             d = g(head, row)
             b = n(row[self._col(head, "Bachelor’s degree or higher")])
             nod = n(row[self._col(head, "No certificate, diploma or degree")])
-            edu[d] = {"degree": b / 100 if b is not None else None, "no_diploma": nod / 100 if nod is not None else None}
+            edu[d] = {"degree": round(b / 100, 4) if b is not None else None,
+                      "no_diploma": round(nod / 100, 4) if nod is not None else None}
         out["education"] = edu
         # dwelling value and shelter cost (CMAs)
         val = {}
@@ -355,8 +399,132 @@ class StatcanTables(Source):
                 key = {"Unemployment rate": "unemployment", "Employment rate": "employment_rate",
                        "Participation rate": "participation", "Employment": "employment"}.get(ch)
                 if key and v is not None:
-                    lfs.setdefault(d, {}).setdefault(row[0], {})[key] = v / 100 if key != "employment" else v * 1000
+                    lfs.setdefault(d, {}).setdefault(row[0], {})[key] = round(v / 100, 4) if key != "employment" else v * 1000
         out["lfs"] = lfs
+        # ---- jobs: employed residents by industry sector and by occupation (2021 Census, place of residence) --------
+        POW = ("total", "Total - Place of work status"), ("home", "Worked at home"), ("abroad", "Worked outside Canada"), \
+              ("no_fixed", "No fixed workplace address"), ("usual", "Usual place of work")
+        jobs = {}
+        for pid, ind_col in (("98100456", _NAICS21), ("98100455", _NAICS122)):
+            for head, row in self._rows(pid):
+                d = g(head, row)
+                occ, ind = row[head.index(_OCC)], row[head.index(ind_col)]
+                vals = {k: n(row[self._col(head, f"(5):{c}[")]) for k, c in POW}
+                j = jobs.setdefault(d, {"sectors": {}, "occupations": {}})
+                if _tot(occ) and _tot(ind):
+                    j.update(vals)
+                elif _tot(occ) and _SECTOR.match(ind):
+                    j["sectors"][ind] = vals["total"]
+                elif _tot(ind) and not _tot(occ):
+                    j["occupations"][occ] = vals["total"]
+        out["jobs"] = jobs
+        # ---- age: median, average and the four age bands of the citizens panel ---------------------------------------
+        BANDS = {"child": ["0 to 14 years", "15", "16", "17"], "young": [str(a) for a in range(18, 35)],
+                 "midlife": [str(a) for a in range(35, 65)], "elder": ["65 years and over"]}
+        band_of = {a: b for b, lst in BANDS.items() for a in lst}
+        age = {}
+        for pid in ("98100022", "98100020"):
+            for head, row in self._rows(pid):
+                d = g(head, row)
+                a = row[head.index("Age (in single years), average age and median age (128)")].strip()
+                v = n(row[self._col(head, "Total - Gender[1]")])
+                r = age.setdefault(d, {"bands": dict.fromkeys(BANDS, 0.0)})
+                if v is None:
+                    continue
+                if a == "Median age":
+                    r["median"] = v
+                elif a == "Average age":
+                    r["average"] = v
+                elif a == "Total - Age":
+                    r["total"] = v
+                elif a in band_of:
+                    r["bands"][band_of[a]] += v
+        out["age"] = age
+        # ---- low income (LIM-AT, 2020 incomes) ------------------------------------------------------------------------
+        low = {}
+        for pid in ("98100103", "98100102"):
+            for head, row in self._rows(pid):
+                d = g(head, row)
+                v = n(row[self._col(head, "Prevalence of low income (LIM-AT) (%)")])
+                cnt = n(row[self._col(head, "In low income (LIM-AT)[2]")])
+                tot = n(row[self._col(head, "(LIM-AT)[1]")])
+                if v is not None:
+                    low[d] = {"lim_at": round(v / 100, 4), "in_low_income": cnt, "universe": tot}
+        out["low_income"] = low
+        # ---- religion (counts by the 25 categories of table 98-10-0354) ----------------------------------------------
+        rel = {}
+        names_25 = []
+        for head, row in self._rows("98100354"):
+            if not names_25:
+                names_25 = [h.split(":", 1)[1].rsplit("[", 1)[0] for h in head if h.startswith("Religion (25):")]
+            if "Counts" not in row[head.index("Statistics (2)")]:
+                continue
+            d = g(head, row)
+            rel[d] = {nm: n(row[self._col(head, f"Religion (25):{nm}[")]) for nm in names_25}
+        wanted = set(names_25)
+        for head, row in self._rows("98100342"):
+            nm = row[head.index("Religion (168)")]
+            if nm not in wanted:
+                continue
+            d = g(head, row)
+            rel.setdefault(d, {})[nm] = n(row[self._col(head, "Total - Visible minority[1]")])
+        out["religion"] = rel
+        out["religion_categories"] = names_25
+        # ---- commuting: workers by main mode, duration bands and average minutes ------------------------------------
+        com = {}
+        for pid in ("98100458", "98100457"):
+            for head, row in self._rows(pid):
+                d = g(head, row)
+                mode = row[self._col(head, "Main mode of commuting (")]
+                c = com.setdefault(d, {"modes": {}})
+                c["modes"][mode] = n(row[self._col(head, "Total - Commuting duration[1]")])
+                if _tot(mode):
+                    c["total"] = c["modes"][mode]
+                    c["average_minutes"] = n(row[self._col(head, "Average commuting duration (in minutes)")])
+                    c["bands"] = {k: n(row[self._col(head, f"(7):{k}[")]) for k in (
+                        "Less than 15 minutes", "15 to 29 minutes", "30 to 44 minutes", "45 to 59 minutes",
+                        "60 minutes and over")}
+        out["commute"] = com
+        # ---- education of adults 25+ (CMAs), counts by highest certificate ------------------------------------------
+        ed25 = {}
+        for head, row in self._rows("98100386"):
+            a = row[head.index("Age (15A)")]
+            if a == "Total - Age":
+                continue
+            d = g(head, row)
+            r = ed25.setdefault(d, {})
+            for h in head:
+                if h.startswith("Highest certificate, diploma or degree (16):"):
+                    k = h.split(":", 1)[1].rsplit("[", 1)[0]
+                    v = n(row[head.index(h)])
+                    if v is not None:
+                        r[k] = r.get(k, 0.0) + v
+        out["education_25"] = ed25
+        # ---- immigrant status counts (CMAs; census divisions come from 98-10-0348) -----------------------------------
+        imc = {}
+        for pid in ("98100347", "98100348"):
+            for head, row in self._rows(pid):
+                if "Counts" not in row[head.index("Statistics (2)")]:
+                    continue
+                d = g(head, row)
+                imc[d] = {h.split(":", 1)[1].rsplit("[", 1)[0]: n(row[head.index(h)]) for h in head
+                          if h.startswith("Immigrant status and period of immigration (9):")}
+        out["immigrant_counts"] = imc
+        # ---- veterans (aged 17+ in private households; provinces and CMAs/CAs) ----------------------------------------
+        vet = {}
+        for head, row in self._rows("98100144"):
+            if (row[head.index("Economic family characteristics of persons (13)")]
+                    != "Total - Persons by selected economic family characteristics"
+                    or row[head.index("Individual low-income status (15)")] != "Total - Individual MBM poverty status"):
+                continue
+            d = g(head, row)
+            tot = n(row[self._col(head, "Total - Military service status[1]")])
+            v = n(row[self._col(head, "Veteran[3]")])
+            srv = n(row[self._col(head, "Currently serving member[2]")])
+            if tot:
+                vet[d] = {"veterans": round(v / tot, 4) if v is not None else None, "veteran_count": v,
+                          "serving": round(srv / tot, 4) if srv is not None else None, "universe": tot}
+        out["veterans"] = vet
         out["names"] = geo
         latest_q = max(k for v in quarterly.values() for k in v)
         latest_est = max(k for v in est.values() for k in v)

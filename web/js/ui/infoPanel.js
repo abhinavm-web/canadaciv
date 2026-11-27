@@ -50,6 +50,7 @@ const FACT_FMT = {
   years: (x) => (x == null ? "–" : `${(+x).toFixed(1)} yrs`),
   km2: (x) => (x == null ? "–" : `${int(x)} km²`),
   mw: (x) => (x == null ? "–" : `${int(x)} MW`),
+  minutes: (x) => (x == null ? "–" : `${(+x).toFixed(1)} min`),
   inr: (x) => money(x),
   cad: (x) => money(x),
 };

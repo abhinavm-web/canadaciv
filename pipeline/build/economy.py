@@ -16,9 +16,12 @@ from ..core.geo import MapProjection, Shape, ShapeIndex
 from ..core.hexgrid import HexGrid
 from ..core.store import load_interim, save_interim, write_web
 from .labels import label_anchor
-from .yields import HEX_AREA_KM2, YIELD_KEYS, YIELDS
+from .people import PeopleData
+from .yields import (INDUSTRY_LABELS, JOBS_SRC, YIELD_KEYS, YIELDS, gdp_by_industry, jobs_by_industry,
+                     worker_yields)
 
-REQUIRES = ["_world", "statcan_boundaries", "statcan_tables", "geonames", "wikidata_sites", "wri_power_plants"]
+REQUIRES = ["_world", "statcan_boundaries", "statcan_tables", "statcan_profile", "statcan_health", "geonames",
+            "wikidata_sites", "cdd", "ised_broadband"]
 PRODUCES = ["cities.json", "states.json", "nation.json", "counties.json", "_economy", "_pending"]
 
 CENSUS_YEAR = 2021
@@ -33,6 +36,9 @@ EST_SRC = "Statistics Canada, population estimates for July 1 (tables 17-10-0009
 LFS_SRC = "Statistics Canada, Labour Force Survey (tables 14-10-0287, 14-10-0459), seasonally adjusted"
 GDP_PR_SRC = "Statistics Canada, GDP at basic prices by industry, provinces and territories (table 36-10-0711)"
 GDP_CMA_SRC = "Statistics Canada, GDP at basic prices by census metropolitan area (table 36-10-0468; 2016 CMA boundaries)"
+DIS_START = "2000-01-01"
+CDD_SRC = "Public Safety Canada, Canadian Disaster Database (natural disasters, epidemics excluded)"
+HEALTH_SRC = "Statistics Canada, Canadian Community Health Survey (table 13-10-0972), adults 18+"
 SECTORS = [("Agriculture, forestry, fishing and hunting [11]", "Agriculture, forestry, fishing & hunting"),
            ("Mining, quarrying, and oil and gas extraction [21]", "Mining, quarrying, oil & gas"),
            ("Manufacturing [31-33]", "Manufacturing"), ("Construction [23]", "Construction"),
@@ -113,7 +119,6 @@ def build() -> None:
     T = load_interim("statcan_tables")
     places = load_interim("geonames")["places"]
     sites = load_interim("wikidata_sites")
-    plants = load_interim("wri_power_plants")["plants"]
     proj, grid = MapProjection(**world["projection"]), HexGrid(**world["grid"])
     owner, cover, pct = world["owner"], world["cover"], world["pct"]
     cell_county = world.get("county") or [max(set(s), key=s.count) if s else -1 for s in world["county_samples"]]
@@ -146,36 +151,22 @@ def build() -> None:
         e = est.get(dg)
         return {y: round(v) for y, v in sorted(e.items()) if y >= "2016"} if e else None
 
-    # ---- per-cell point yields (Production, Science, Culture) and cropland (Food) ---------------------------------
-    n = grid.size
-    cell_y = {k: [0.0] * n for k in ("production", "science", "culture")}
-
-    def put(key, lon, lat, v=1.0):
-        if lon is None or lat is None:
-            return None
-        c = land_cell(grid, owner, *proj(lon, lat), max_rings=2)
-        if c >= 0:
-            cell_y[key][c] += v
-        return c
-
-    for p in plants:
-        if p["mw"]:
-            put("production", p["lon"], p["lat"], p["mw"])
-    for u in sites["universities"]:
-        put("science", u["lon"], u["lat"])
-    for g in whs_properties(sites["whs"]):
-        put("culture", g[0]["lon"], g[0]["lat"])
     for cat in sites.get("pending", []):
         pending["sources"].append({"what": f"Wikidata {cat}", "why": "query did not return (rate limit)"})
-    crop_pct = pct.get("crop") if isinstance(pct, dict) else None
+    n = grid.size
+    J = T["jobs"]
+    BB = load_interim("ised_broadband")
+    P = PeopleData(T, load_interim("statcan_profile"), load_interim("statcan_health"))
 
-    def cropland_km2(cells):
-        if not crop_pct:
-            return None
-        return round(sum((crop_pct[c] or 0) / 100 * HEX_AREA_KM2 for c in cells if owner[c] >= 0))
+    def jobs_of(dg):
+        return jobs_by_industry(J.get(dg))
 
-    def sum_cells(cells):
-        return {**{k: round(sum(cell_y[k][c] for c in cells), 1) for k in cell_y}, "food": cropland_km2(cells)}
+    def yields_of(dg, gold=None):
+        return {**worker_yields(jobs_of(dg)), "gold": gold}
+
+    def employed_of(dg):
+        v = (J.get(dg) or {}).get("total")
+        return round(v) if v is not None else None
 
     # ---- facts --------------------------------------------------------------------------------------------------
     nat_inc, nat_h, nat_lab = T["income"].get(CAN, {}), T["housing"].get(CAN, {}), T["labour_census"].get(CAN, {})
@@ -277,13 +268,27 @@ def build() -> None:
             "immigrants": (T["immigrants"].get(dg) or {}).get("immigrants"),
             "indigenous": (T["indigenous"].get(dg) or {}).get("indigenous"),
             "degree": (T["education"].get(dg) or {}).get("degree"),
+            "median_age": P.median_age(dg), "low_income": P.low_income(dg), "commute": P.commute_minutes(dg),
+            "home_value": P.home_value(dg), "faith": P.faith_share(dg), "faith_counts": P.faith_counts(dg),
+            "tradition": P.tradition(dg), "jobs": jobs_of(dg) or {}, "employed": employed_of(dg),
+            "broadband": (BB["cd"].get(g) or {}).get("combined_50_10"),
             "land": {kk: (round(sum(pct[kk][c] for c in land_cells) / len(land_cells) / 100, 4) if land_cells else None)
                      for kk in PCT_KEYS},
             "cells": cells, "cell": cells[len(cells) // 2] if cells else -1,
-            "yields": {**sum_cells(cells), "gold": None},
+            "yields": yields_of(dg),
             "facts": {"People · Census 2021": people_facts(dg), f"Today · estimates to {EST}": now_facts(dg, "cd"),
-                      "Income & housing · Census 2021": money_facts(dg)},
+                      "Income & housing · Census 2021": money_facts(dg),
+                      "Daily life · Census 2021": P.facts(dg, fact),
+                      f"Health · CCHS {P.health['latest']}": P.health_facts(g, fact, HEALTH_SRC + ", population-"
+                                                                     "weighted over the division's health regions")},
         })
+    well = P.wellbeing_index(geoids)
+    for r in county_rows:
+        r["wellbeing"] = well.get(r["geoid"])
+    pending["district_wellbeing"] = [
+        {"district": r["name"], "state": r["state"], "why": "under half its people live in health regions with "
+         "published CCHS estimates (Nunavik, the Cree territory of James Bay and some Newfoundland and northern "
+         "Saskatchewan regions are not published)"} for r in county_rows if r["wellbeing"] is None]
     pending["district_gdp"] = [{"what": "GDP of census divisions", "why": "Statistics Canada publishes GDP for "
                                 "provinces and for census metropolitan areas, not for census divisions"}]
 
@@ -326,17 +331,21 @@ def build() -> None:
             "fips": f, "abbr": m["abbr"], "iso": m["iso"], "name": m["name"], "name_fr": m.get("name_fr"),
             "wikidata": None, "population": p.get("pop2021"), "population_year": CENSUS_YEAR,
             "pop_now": round(q[latest_q]) if q.get(latest_q) else None, "pop_now_date": latest_q,
-            "employed": lfs.get("employment"),
-            "yields": {**sum_cells(cells), "gold": gdp},
-            "jobs": {}, "median_income": inc.get("median_total"), "median_rent": None,
-            "home_value": None, "unemployment": lfs.get("unemployment"), "rent_burden": h.get("unaffordable"),
+            "employed": employed_of(dg), "employed_lfs": lfs.get("employment"),
+            "yields": yields_of(dg, gdp),
+            "jobs": jobs_of(dg) or {}, "median_income": inc.get("median_total"),
+            "median_rent": (T["shelter_cost"].get(dg) or {}).get("median_renter"),
+            "home_value": P.home_value(dg), "median_age": P.median_age(dg), "low_income": P.low_income(dg),
+            "veterans": P.veterans(dg), "unemployment": lfs.get("unemployment"), "rent_burden": h.get("unaffordable"),
             "facts": {"People · Census 2021": people_facts(dg), f"Today · estimates to {latest_q[:7]}":
                       [*([fact("pop_now", f"Population, {latest_q}", round(q[latest_q]),
                                round(quarterly[CAN][latest_q]) if quarterly.get(CAN, {}).get(latest_q) else None,
                                year=latest_q, source=EST_SRC)] if q.get(latest_q) else []), *now_facts(dg, "pr")],
                       "Income & housing · Census 2021": money_facts(dg),
+                      "Daily life · Census 2021": P.facts(dg, fact),
+                      f"Health · CCHS {P.health['latest']}": P.health_facts(dg, fact, HEALTH_SRC),
                       f"Economy by sector · {gdp_year}": gdp_facts(rows, gdp)},
-            "gdp": gdp, "gdp_year": gdp_year,
+            "gdp": gdp, "gdp_year": gdp_year, "gdp_by_industry": gdp_by_industry(rows),
             "gdp_by_sector": {lab: rows.get(k) for k, lab in SECTORS if rows.get(k) is not None} or None,
             "gdp_series": {y: v.get("All industries [T001]") for y, v in sorted((gdp_pr.get(dg) or {}).items())
                            if v.get("All industries [T001]")},
@@ -363,6 +372,56 @@ def build() -> None:
         cma_parts[c["cma"]].append(c)
     county_idx = ShapeIndex([Shape([[proj(lon, lat) for lon, lat in r] for r in cmeta[g]["rings"]]) for g in geoids],
                             cell_km=60)
+    # ---- natural disasters since DIS_START (Canadian Disaster Database), by census division and province ----------
+    cdd = load_interim("cdd")
+    dis_events = [e for e in cdd["events"] if e["group"] == "Natural" and e["subgroup"] != "Biological"
+                  and e["start"] >= DIS_START and e["geom"]]
+    cd_dis, pr_dis = defaultdict(list), defaultdict(list)
+    centres = [grid.center(*grid.col_row(i)) for i in range(n)]
+    for e in dis_events:
+        hit = set()
+        if e["geom"]["type"] == "Point":
+            k = county_idx.locate(*proj(*e["geom"]["coordinates"]))
+            if k >= 0:
+                hit.add(k)
+        else:
+            shp = Shape([[proj(lon, lat) for lon, lat in r] for r in e["geom"]["rings"]])
+            hit = {cell_county[i] for i in range(n) if owner[i] >= 0 and cell_county[i] is not None
+                   and cell_county[i] >= 0 and shp.contains(*centres[i])}
+            if not hit:
+                pts = [pt for r in e["geom"]["rings"] for pt in r]
+                k = county_idx.locate(*proj(sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts)))
+                if k >= 0:
+                    hit.add(k)
+        for k in hit:
+            cd_dis[k].append(e)
+        for a in e["provinces"]:
+            pr_dis[a].append(e)
+    dis_last = max((e["start"] for e in dis_events), default=None)
+
+    def dis_facts(evs):
+        if dis_last is None:
+            return []
+        types = defaultdict(int)
+        for e in evs:
+            types[e["type_name"] or e["type"]] += 1
+        out = [fact("disasters", f"Natural disasters recorded, {DIS_START[:4]}-{dis_last[:4]}", len(evs), None, "int",
+                    "bad", None, CDD_SRC)]
+        for t, c in sorted(types.items(), key=lambda kv: -kv[1])[:4]:
+            out.append(fact("dis_" + re.sub(r"[^a-z]+", "_", t.lower()).strip("_"), f"  {t}", c, None, "int", "bad",
+                            None, CDD_SRC))
+        dead = sum(e["dead"] or 0 for e in evs)
+        if evs:
+            out.append(fact("dis_dead", "  people killed", round(dead), None, "int", "bad", None, CDD_SRC))
+        return out
+
+    for k, r in enumerate(county_rows):
+        r["disasters"] = len(cd_dis.get(k, []))
+        r["facts"]["Hazards · Canadian Disaster Database"] = dis_facts(cd_dis.get(k, []))
+    for st in states:
+        st["disasters"] = len(pr_dis.get(st["abbr"], []))
+        st["facts"]["Hazards · Canadian Disaster Database"] = dis_facts(pr_dis.get(st["abbr"], []))
+
     by_name = defaultdict(list)
     for p in places:
         by_name[norm(p["name"])].append(p)
@@ -418,7 +477,7 @@ def build() -> None:
             if gdg[4:9] == "S0503" and gdg.endswith(cid):
                 gdp_series = s
         gyear = max(gdp_series) if gdp_series else None
-        ys = sum_cells(fp)
+        ys = worker_yields(jobs_of(dg))
         city = {
             "id": cid, "name": lead, "full": f"{name}, {' / '.join(provs)}", "census_name": name,
             "kind": "CMA" if ptype == "B" else "CA", "located_by": how,
@@ -426,9 +485,11 @@ def build() -> None:
             "x": round(x, 1), "y": round(y, 1), "cell": cell, "lon": lon, "lat": lat,
             "population": pop21, "population_year": CENSUS_YEAR,
             "pop_est": round(est[dg][EST]) if est.get(dg, {}).get(EST) else None,
-            "employed": lfs.get("employment"), "households": p.get("households"),
+            "employed": employed_of(dg), "employed_lfs": lfs.get("employment"), "households": p.get("households"),
             "yields": {**ys, "gold": gdp_series.get(gyear) if gyear else None},
-            "jobs": {}, "median_income": inc.get("median_total"), "median_rent": sh.get("median_renter"),
+            "jobs": jobs_of(dg) or {}, "median_income": inc.get("median_total"), "median_rent": sh.get("median_renter"),
+            "median_age": P.median_age(dg), "low_income": P.low_income(dg), "commute": P.commute_minutes(dg),
+            "veterans": P.veterans(dg),
             "home_value": val.get("median_value"), "unemployment": lfs.get("unemployment"),
             "rent_burden": h.get("unaffordable_renters"),
             "gdp": gdp_series.get(gyear) if gyear else None, "gdp_year": int(gyear) if gyear else None,
@@ -438,6 +499,7 @@ def build() -> None:
             "ranks": {}, "peers": [],
             "facts": {"People · Census 2021": people_facts(dg, p), f"Today · estimates to {EST}": now_facts(dg, "cma"),
                       "Income & housing · Census 2021": money_facts(dg),
+                      "Daily life · Census 2021": P.facts(dg, fact),
                       **({f"Economy · GDP {gyear}": [fact("gdp", "GDP at basic prices", gdp_series[gyear], None,
                                                           "cad", "good", gyear, GDP_CMA_SRC + ", current dollars")]}
                          if gyear else {})},
@@ -445,6 +507,14 @@ def build() -> None:
         if not gyear and ptype == "B":
             pending["city_gdp"].append({"name": lead, "why": "not in table 36-10-0468"})
         cities.append(city)
+    pending["not_applicable"] = [
+        {"what": "Uninsured (health insurance)", "why": "every province and territory insures its residents for "
+         "hospital and physician care under the Canada Health Act, and the census asks no insurance question"},
+        {"what": "Broadband subscriptions", "why": "the census does not ask; the Broadband lens shows where 50/10 Mbps "
+         "service is available instead (ISED National Broadband Data)"},
+        {"what": "Faith by congregation (adherents counted where they worship)", "why": "Canada has no religion "
+         "census of congregations; the Faith lenses use the 2021 Census question on each person's religion"},
+    ]
     pending["always"] = [
         {"what": "GDP of census agglomerations (cities under 100,000)",
          "why": "Statistics Canada publishes GDP for census metropolitan areas only"},
@@ -480,8 +550,8 @@ def build() -> None:
                 "states": [cap["iso"].split("-")[1]], "metro": False, "capital": False, "province_capital": True,
                 "capital_of": [cap["iso"].split("-")[1]],
                 "x": round(cx, 1), "y": round(cy, 1), "cell": cell, "lon": cap["lon"], "lat": cap["lat"],
-                "population": p["pop2021"], "population_year": CENSUS_YEAR, "pop_est": None, "employed": None,
-                "households": p.get("households"), "yields": {**sum_cells([cell]), "gold": None}, "jobs": {},
+                "population": p["pop2021"], "population_year": CENSUS_YEAR, "pop_est": None, "employed": employed_of(csd[0]),
+                "households": p.get("households"), "yields": yields_of(csd[0]), "jobs": jobs_of(csd[0]) or {},
                 "median_income": None, "median_rent": None, "home_value": None, "unemployment": None,
                 "rent_burden": None, "gdp": None, "gdp_year": None, "gdp_by_industry": None, "gdp_undisclosed": None,
                 "gdp_estimated": None, "growth": None, "growth_years": [CENSUS_YEAR, int(EST)],
@@ -532,25 +602,32 @@ def build() -> None:
     if nat_gdp is None and all(s["gdp"] for s in states):
         nat_gdp = sum(s["gdp"] for s in states)  # the table has no Canada row: the 13 provinces and territories
         gdp_note = f"Sum of the 13 provinces' and territories' GDP at basic prices, {gdp_year} (table 36-10-0711)"
+    nat_gdp_by_industry = None
+    if all(s.get("gdp_by_industry") for s in states):
+        nat_gdp_by_industry = {k: (sum(s["gdp_by_industry"][k] for s in states)
+                                   if all(s["gdp_by_industry"].get(k) is not None for s in states) else None)
+                               for k in INDUSTRY_LABELS}
     nation = {
         "vintage": f"Census {CENSUS_YEAR}; estimates to {latest_q}", "year": int(EST),
         "gdp_vintage": gdp_note,
         "nation": {
             "population": nat_pop["pop2021"], "population_year": CENSUS_YEAR,
             "pop_now": round(quarterly[CAN][latest_q]) if quarterly.get(CAN, {}).get(latest_q) else None,
-            "pop_now_date": latest_q, "employed": nat_lfs.get("employment"), "jobs": {},
-            "yields": {"food": sum(s["yields"]["food"] or 0 for s in states), "gold": nat_gdp,
-                       **{k: round(sum(s["yields"][k] for s in states), 1) for k in ("production", "science", "culture")}},
+            "pop_now_date": latest_q, "employed": employed_of(CAN), "employed_lfs": nat_lfs.get("employment"),
+            "jobs": jobs_of(CAN) or {}, "yields": yields_of(CAN, nat_gdp),
+            "median_age": P.median_age(CAN), "low_income": P.low_income(CAN), "commute": P.commute_minutes(CAN),
+            "veterans": P.veterans(CAN),
             "median_income": nat_inc.get("median_total"), "median_rent": T["shelter_cost"].get(CAN, {}).get("median_renter"),
             "home_value": T["dwelling_value"].get(CAN, {}).get("median_value"),
             "unemployment": nat_lfs.get("unemployment"), "rent_burden": nat_h.get("unaffordable_renters"),
-            "gdp": nat_gdp, "gdp_year": gdp_year, "gdp_by_industry": None, "gdp_undisclosed": None,
+            "gdp": nat_gdp, "gdp_year": gdp_year, "gdp_by_industry": nat_gdp_by_industry, "gdp_undisclosed": None,
             "gdp_estimated": None, "growth": nat_growth, "growth_years": [CENSUS_YEAR, int(EST)],
             "pop_series": nat_series, "lfs_month": lfs_month,
         },
         "yields": YIELDS,
-        "industries": {},
-        "jobs_source": None,
+        "industries": INDUSTRY_LABELS,
+        "gdp_industries": INDUSTRY_LABELS,
+        "jobs_source": JOBS_SRC,
         "country": "Canada",
         "currency": "CAD",
     }
@@ -586,6 +663,23 @@ def build() -> None:
         ("immigrants", "Immigrants", "pct", None, "neutral", "statcan_tables", "Table 98-10-0348."),
         ("indigenous", "Indigenous identity", "pct", None, "neutral", "statcan_tables", "Table 98-10-0266."),
         ("degree", "Bachelor's or higher (25-64)", "pct", None, "good", "statcan_tables", "Table 98-10-0387."),
+        ("median_age", "Median age", "years", "years", "neutral", "statcan_tables", "2021 Census, table 98-10-0022."),
+        ("low_income", "Low income (LIM-AT)", "pct", None, "bad", "statcan_tables",
+         "Prevalence of low income after tax, 2020 incomes, table 98-10-0103."),
+        ("commute", "Average commute", "minutes", "minutes", "bad", "statcan_tables",
+         "Average one-way commuting duration, table 98-10-0458."),
+        ("home_value", "Median home value", "cad", "$", "neutral", "statcan_profile",
+         "Median owner-estimated value of dwellings, 2021 Census Profile."),
+        ("faith", "Report a religion", "pct", None, "neutral", "statcan_tables",
+         "Share of people giving any religion, table 98-10-0354."),
+        ("employed", "Employed (May 2021)", "int", "people", "neutral", "statcan_tables",
+         "Employed labour force by place of residence, table 98-10-0456."),
+        ("broadband", "50/10 Mbps available", "pct", None, "good", "ised_broadband",
+         "Share of occupied dwellings where 50/10 Mbps internet is available (ISED National Broadband Data)."),
+        ("disasters", "Natural disasters since 2000", "int", "events", "bad", "cdd",
+         "Canadian Disaster Database natural disasters located in the division (epidemics excluded)."),
+        ("wellbeing", "Wellbeing index", "float", "index", "good", "statcan_health",
+         "CCHS index (100 = average division); see the Wellbeing lens."),
         ("forest", "Forest", "pct", None, "neutral", "worldcover", "Share of land that is tree cover."),
         ("crop", "Cropland", "pct", None, "neutral", "worldcover", "Share of land that is cropland."),
         ("developed", "Built-up", "pct", None, "neutral", "worldcover", "Share of land that is built-up."),
@@ -608,7 +702,12 @@ def build() -> None:
     save_interim("_economy", {
         **{f"county_{k}": [r[k] for r in county_rows] for k in (
             "density", "growth", "median_income", "unemployment", "unaffordable", "core_need", "owner_share",
-            "french", "immigrants", "indigenous", "degree", "change_2016")},
+            "french", "immigrants", "indigenous", "degree", "change_2016", "median_age", "low_income", "commute",
+            "home_value", "faith", "tradition", "faith_counts", "wellbeing", "land_km2", "disasters", "broadband")},
+        "broadband_national": BB.get("national", {}).get("combined_50_10"),
+        "disaster_window": [DIS_START, dis_last], "disaster_events": len(dis_events),
+        "wellbeing_stats": P.well_stats_text(), "health_period": P.health["latest"],
+        "veterans_pr": [s.get("veterans") for s in states],
         "est_year": EST, "lfs_month": lfs_month,
     })
     save_interim("_pending", dict(pending))

@@ -74,7 +74,7 @@ export function statDefs(nation) {
     ...yields,
     n.unemployment != null && {
       key: "unemployment", label: "Unemployment", name: "Unemployment rate", color: "#e8dcc0", iconId: "unemployment", emoji: "😐",
-      unit: "rate", description: "Unemployed ÷ civilian labour force (ACS B23025).", source: nation?.vintage || "", value: n.unemployment ?? null,
+      unit: "rate", description: "Unemployed ÷ labour force, Labour Force Survey, latest month, seasonally adjusted (table 14-10-0287).", source: nation?.nation?.lfs_month ? `Statistics Canada LFS, ${nation.nation.lfs_month}` : nation?.vintage || "", value: n.unemployment ?? null,
     },
   ].filter(Boolean);
 }
@@ -122,7 +122,7 @@ function stateScope(n, st) {
   const what = `${st.length - (hasDC ? 1 : 0)} states & UTs${hasDC ? " + DC" : ""}`;
   return {
     label, inMap: `${hasDC ? "Map states & DC" : "States & UTs"}`,
-    note: `Ranks the ${what}; ${outside} ${missing.length > 1 ? "are" : "is"} in the U.S. total but not ranked.`,
+    note: `Ranks the ${what}; ${outside} ${missing.length > 1 ? "are" : "is"} in the Canada total but not ranked.`,
   };
 }
 
@@ -298,7 +298,7 @@ function reportJobs(rep, def, nation, n, st, metros) {
     { id: "abs", label: def.unit === "workers" ? "Most workers" : "Largest", states: rank(st, y), metros: rank(metros, y) },
     nShare && {
       id: "rel", label: "Specialisation",
-      hint: `Share of the area's employed in ${def.label.toLowerCase()} jobs ÷ the U.S. share (${pct(nShare)}); cities of ${compact(METRO_MIN)}+ people.`,
+      hint: `Share of the area's employed in ${def.label.toLowerCase()} jobs ÷ the Canada share (${pct(nShare)}); cities of ${compact(METRO_MIN)}+ people.`,
       states: rank(st, lq, { fmt: fmtLq, exact: exactLq, subOf: shareSub }), metros: rank(metros, lq, { fmt: fmtLq, exact: exactLq, subOf: shareSub, min: METRO_MIN }),
     },
   ].filter(Boolean);
