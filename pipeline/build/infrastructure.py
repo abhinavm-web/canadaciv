@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -18,7 +20,8 @@ from ..core.hexgrid import HexGrid
 from ..core.paths import WEB_DATA
 from ..core.store import load_interim, load_interim_payload, write_web
 
-REQUIRES = ["_world", "natural_earth_roads", "natural_earth", "ourairports", "statcan_boundaries", "cities.json",
+REQUIRES = ["_world", "natural_earth_roads", "natural_earth", "ourairports", "statcan_boundaries", "statcan_tables",
+            "cities.json",
             "counties.json"]
 PRODUCES = ["infrastructure.json"]
 
@@ -41,8 +44,10 @@ RULES = {
             "railways are map art: older alignments, no traffic data, and recent lines may be missing.",
     "ports": "Every Natural Earth 1:10m port on Canada's coasts (Atlantic, Pacific, Arctic, Hudson Bay, Great Lakes and St. Lawrence), ranked by "
              "Natural Earth's scale rank (lower = more prominent). No tonnage is available.",
-    "airports": "Every OurAirports large or medium airport in Canada with scheduled passenger service. No passenger "
-                "counts are available.",
+    "airports": "Every OurAirports large or medium airport in Canada with scheduled passenger service. Passengers "
+                "enplaned, all passengers and cargo tonnes come from Statistics Canada table 23-10-0253 / 23-10-0254 "
+                "(latest year), matched to the airport by name within its province; airports the table does not list "
+                "have none.",
 }
 
 
@@ -276,7 +281,46 @@ def build_ports(loc: Locator, ports: list) -> list[dict]:
     return out
 
 
-def build_airports(loc: Locator, airports: list) -> list[dict]:
+AIR_STOP = {"international", "airport", "regional", "municipal", "the", "of", "and", "de", "field", "county",
+            "greater", "metropolitan", "a", "b", "c", "j", "l", "m", "g", "r", "v"}
+
+
+def _air_tokens(s: str) -> set[str]:
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"\bst\b\.?", "saint", s.replace("ste-", "sainte-"))
+    return {t for t in re.split(r"[^a-z]+", s) if t and t not in AIR_STOP}
+
+
+def match_air_stats(airports: list[dict], stats: dict, prov_names: dict) -> dict[str, str]:
+    """OurAirports id → Statistics Canada airport name (table 23-10-0253), matched by name words within the province:
+    the best overlap of the statistics name with the airport's name and city, at least AIR_MATCH of the shorter."""
+    by_prov = {}
+    for geo in stats:
+        name, _, prov = geo.rpartition(", ")
+        if name and prov in prov_names:
+            by_prov.setdefault(prov_names[prov], []).append((geo, _air_tokens(name)))
+    cand = []
+    for a in airports:
+        mine = _air_tokens(a["name"]) | _air_tokens(a.get("city") or "")
+        for geo, toks in by_prov.get(a.get("state"), []):
+            common = mine & toks
+            if not common:
+                continue
+            score = len(common) / min(len(mine), len(toks))
+            if score >= AIR_MATCH:
+                cand.append((score, len(common), a["id"], geo))
+    out, used = {}, set()
+    for score, _, aid, geo in sorted(cand, key=lambda c: (-c[0], -c[1])):
+        if aid not in out and geo not in used:
+            out[aid] = geo
+            used.add(geo)
+    return out
+
+
+AIR_MATCH = 0.6
+
+
+def build_airports(loc: Locator, airports: list, stats: dict | None = None, prov_names: dict | None = None) -> list[dict]:
     out = []
     for a in airports:
         at = loc.place(a["lon"], a["lat"])
@@ -284,7 +328,21 @@ def build_airports(loc: Locator, airports: list) -> list[dict]:
             continue
         out.append({"id": a["iata"] or a["name"], "name": a["name"], "city": a["city"],
                     "hub": "L" if a["kind"] == "large" else "M", "enplanements": None, "enplanements_prev": None,
-                    "cargo_lbs": None, "year": None, **at})
+                    "cargo_lbs": None, "cargo_t": None, "passengers": None, "year": None, "stats_name": None, **at})
+    if stats:
+        match = match_air_stats(out, stats, prov_names or {})
+        for a in out:
+            geo = match.get(a["id"])
+            if not geo:
+                continue
+            years = sorted(y for y, v in stats[geo].items() if v.get("enplaned") is not None)
+            if not years:
+                continue
+            y = years[-1]
+            a.update({"year": int(y), "enplanements": _int(stats[geo][y]["enplaned"]),
+                      "enplanements_prev": _int((stats[geo].get(str(int(y) - 1)) or {}).get("enplaned")),
+                      "passengers": _int(stats[geo][y].get("passengers")), "cargo_t": _int(stats[geo][y].get("cargo_t")),
+                      "stats_name": geo})
     out.sort(key=lambda a: (a["hub"], a["name"]))
     return out
 
@@ -309,13 +367,15 @@ def build() -> None:
     loc = Locator(world, grid, proj)
     ports = build_ports(loc, ne["ports"])
     air = load_interim_payload("ourairports")
-    airports = build_airports(loc, air["data"]["airports"])
+    T = load_interim("statcan_tables")
+    prov_names = {s["name"]: s["abbr"] for s in load_interim("statcan_boundaries")["states"]}
+    airports = build_airports(loc, air["data"]["airports"], T.get("airports"), prov_names)
 
     ne_vintage = load_interim_payload("natural_earth_roads")["vintage"]
     doc = {
         "version": 1,
         "vintage": {"roads": ne_vintage, "rail": ne_vintage, "ports": ne_vintage, "airports": air["vintage"]},
-        "sources": ["natural_earth_roads", "ourairports"],
+        "sources": ["natural_earth_roads", "ourairports", "statcan_tables"],
         "rules": RULES,
         "road_classes": ROAD_CLASSES,
         "rail_tiers": RAIL_TIERS,

@@ -37,6 +37,7 @@ _OCC = "Occupation - Broad category - National Occupational Classification (NOC)
 _NAICS21 = "Industry - Sectors - North American Industry Classification System (NAICS) 2017 (21)"
 _NAICS122 = "Industry - Subsectors - North American Industry Classification System (NAICS) 2017 (122)"
 _SECTOR = re.compile(r"^\d\d(-\d\d)? ")  # a two-digit NAICS sector ("31-33 Manufacturing"), not a subsector
+_SUBSECTOR = re.compile(r"^\d{3} ")  # a three-digit NAICS subsector ("336 Transportation equipment manufacturing")
 
 
 # pid -> (title, filter(row dict) -> keep?)
@@ -85,7 +86,7 @@ TABLES = {
                  and (_tot(r[_OCC]) or _tot(r[_NAICS21]))),
     "98100455": ("Place of work status by industry subsector, occupation, age and gender: CMAs and CAs",
                  lambda r: _tot(r["Gender (3)"]) and _tot(r["Age (15A)"]) and r["Statistics (3)"] == "Count"
-                 and (_tot(r[_NAICS122]) or (_tot(r[_OCC]) and _SECTOR.match(r[_NAICS122]) is not None))),
+                 and (_tot(r[_NAICS122]) or _tot(r[_OCC]))),
     "98100022": ("Age (single years), average and median age: census divisions",
                  lambda r: r["Census year (2)"] == "2021"),
     "98100020": ("Age (single years), average and median age: CMAs and CAs",
@@ -115,6 +116,13 @@ TABLES = {
                  and _tot(r["Highest certificate, diploma or degree (12)"]) and _tot(r["Age (15D)"])
                  and _tot(r["Gender (3)"]) and r["Statistics (3)"] == "Count"
                  and _tot(r["Individual low-income status (15)"])),
+    "23100253": ("Air passenger traffic at Canadian airports, annual",
+                 lambda r: r["REF_DATE"] >= "2022" and r["Air passenger traffic"] in (
+                     "Passengers enplaned", "Total, passengers enplaned and deplaned")),
+    "23100254": ("Air cargo traffic at Canadian airports, annual",
+                 lambda r: r["REF_DATE"] >= "2022" and r["Air cargo traffic"] == "Total, cargo loaded and unloaded"),
+    "23100142": ("Origin and destination of transported commodities, Canadian Freight Analysis Framework",
+                 lambda r: r["REF_DATE"] == "2017" and r["Characteristics"] in ("Value", "Weight")),
     "36100711": ("GDP at basic prices, by industry, provinces and territories",
                  lambda r: r["Prices"] == "Current dollars" and r["REF_DATE"] >= "2015"),
     "36100468": ("GDP at basic prices, by census metropolitan area", None),
@@ -132,7 +140,7 @@ TABLES = {
 }
 
 
-ALL_LEVELS = {"98100002", "36100468", "98100456"}  # municipalities (capitals that are not CMAs or CAs: Iqaluit); CMA GDP
+ALL_LEVELS = {"98100002", "36100468", "98100456", "23100253", "23100254", "23100142"}  # municipalities (capitals that are not CMAs or CAs: Iqaluit); CMA GDP
 # (its CMAs carry the DGUID of the vintage they were last redrawn in: 2011, 2016 or 2021)
 
 
@@ -415,6 +423,8 @@ class StatcanTables(Source):
                     j.update(vals)
                 elif _tot(occ) and _SECTOR.match(ind):
                     j["sectors"][ind] = vals["total"]
+                elif _tot(occ) and _SUBSECTOR.match(ind):
+                    j.setdefault("subsectors", {})[ind] = vals["total"]
                 elif _tot(ind) and not _tot(occ):
                     j["occupations"][occ] = vals["total"]
         out["jobs"] = jobs
@@ -525,6 +535,32 @@ class StatcanTables(Source):
                 vet[d] = {"veterans": round(v / tot, 4) if v is not None else None, "veteran_count": v,
                           "serving": round(srv / tot, 4) if srv is not None else None, "universe": tot}
         out["veterans"] = vet
+        # ---- airports: passengers enplaned, all passengers and cargo tonnes, by year ---------------------------------
+        air = {}
+        for pid, col in (("23100253", "Air passenger traffic"), ("23100254", "Air cargo traffic")):
+            for head, row in self._rows(pid):
+                v = n(row[head.index("VALUE")])
+                if v is None:
+                    continue
+                kind = {"Passengers enplaned": "enplaned", "Total, passengers enplaned and deplaned": "passengers",
+                        "Total, cargo loaded and unloaded": "cargo_t"}[row[head.index(col)]]
+                air.setdefault(row[1], {}).setdefault(row[0], {})[kind] = v
+        out["airports"] = air
+        # ---- freight between Canadian Freight Analysis Framework zones (value $ and weight kg, by mode, commodity) ---
+        cfaf = {}
+        for head, row in self._rows("23100142"):
+            v = n(row[head.index("VALUE")])
+            if v is None:
+                continue
+            o = row[1].replace(", origin of shipments", "")
+            dst = row[head.index("Geography, destination of shipments")].replace(", destination of shipments", "")
+            key = f"{o}|{dst}"
+            mode, com = row[head.index("Mode of transportation")], row[head.index("Commodity group")]
+            ch = "value" if row[head.index("Characteristics")] == "Value" else "kg"
+            cfaf.setdefault(key, {"dguid": row[2], "year": row[0], "flows": {}})
+            f = cfaf[key]["flows"].setdefault(mode, {}).setdefault(com, {})
+            f[ch] = f.get(ch, 0.0) + v
+        out["cfaf"] = cfaf
         out["names"] = geo
         latest_q = max(k for v in quarterly.values() for k in v)
         latest_est = max(k for v in est.values() for k in v)

@@ -44,8 +44,12 @@ export const tips = {
       }
       lines.push(`<b>${num(a.enplanements)}</b> boardings in ${esc(a.year)}${ch}`);
     }
+    if (a.passengers != null) lines.push(`${num(a.passengers)} passengers boarding and leaving`);
+    if (a.cargo_t != null && a.cargo_t > 0) lines.push(`${num(a.cargo_t)} tonnes of cargo loaded and unloaded`);
     if (a.cargo_lbs != null) lines.push(`All-cargo landed weight ${num(a.cargo_lbs)} lb`);
-    lines.push(muted("OurAirports: large and medium airports with scheduled service."));
+    lines.push(muted(a.enplanements != null
+      ? "OurAirports; passengers and cargo: Statistics Canada, tables 23-10-0253 and 23-10-0254."
+      : "OurAirports: large and medium airports with scheduled service. Statistics Canada publishes no passenger count for it."));
     return lines.join("<br>");
   },
   fort(f, m) {
@@ -57,8 +61,9 @@ export const tips = {
       `<b>${esc(f.name)}</b> ${muted(esc(f.state || ""))}`,
       `${esc(name)}${f.joint ? " · joint base" : ""} · ${esc(tier)}${esc(status)}`,
     ];
-    if (f.area_km2 != null) lines.push(`Boundary ${int(f.area_km2)} km²`);
-    lines.push(muted("DoD MIRTA. Sized by boundary area: no per-base headcount is published."));
+    if (f.area_km2 != null) lines.push(`Land ${f.area_km2 < 10 ? f.area_km2.toFixed(1) : int(f.area_km2)} km²`);
+    if (f.interest) lines.push(esc(f.interest));
+    lines.push(muted("Directory of Federal Real Property (National Defence). Sized by land area: no per-base headcount is published."));
     return lines.join("<br>");
   },
   range(r, m) {
@@ -103,11 +108,11 @@ export const tips = {
     const com = t.commodities?.[r.top_commodity];
     const lines = [
       `<b>${esc(a)} ⇄ ${esc(b)}</b> ${muted(`trade route #${esc(r.rank)}`)}`,
-      `<b>${usd(r.value_musd * 1e6)}</b> of freight a year, ${num(r.tons_k * 1e3)} short tons (FAF ${esc(t.year ?? "")} estimate)`,
+      `<b>${usd(r.value_musd * 1e6)}</b> of freight a year, ${num(r.tons_k * 1e3)} tonnes (${esc(t.year ?? "")} estimate)`,
     ];
     if (modes) lines.push(modes);
     if (com) lines.push(`Top commodity: ${esc(com)}`);
-    lines.push(muted("Both directions summed. Drawn as an arc between each zone's largest city: FAF records where freight starts and ends, not its route."));
+    lines.push(muted("Both directions summed; for-hire truck, rail and air only (Canadian Freight Analysis Framework). Drawn between each zone's anchor city: the framework records where freight starts and ends, not its route."));
     return lines.join("<br>");
   },
 };

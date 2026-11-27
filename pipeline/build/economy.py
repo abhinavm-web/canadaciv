@@ -427,6 +427,17 @@ def build() -> None:
         by_name[norm(p["name"])].append(p)
         by_name[norm(p["ascii"])].append(p)
     pcs = bounds["popcentres"]
+
+    def cds_of(fp, k):
+        """Census divisions with a hex in the footprint, most hexes first; the one holding the city's point leads."""
+        cnt = defaultdict(int)
+        for i in fp:
+            if cell_county[i] is not None and cell_county[i] >= 0:
+                cnt[cell_county[i]] += 1
+        order = sorted(cnt, key=lambda j: (j != k, -cnt[j], geoids[j]))
+        if k >= 0 and k not in cnt:
+            order.insert(0, k)
+        return [geoids[j] for j in order]
     caps = [{**c, "iso": iso} for iso, lst in (sites.get("capitals") or {}).items() for c in lst]
     cities, taken = [], set()
     raw = []
@@ -495,7 +506,7 @@ def build() -> None:
             "gdp": gdp_series.get(gyear) if gyear else None, "gdp_year": int(gyear) if gyear else None,
             "gdp_by_industry": None, "gdp_undisclosed": None, "gdp_estimated": None,
             "growth": growth(dg), "growth_years": [CENSUS_YEAR, int(EST)],
-            "counties": [geoids[k]] if k >= 0 else [], "footprint": fp, "pop_series": series(dg),
+            "counties": cds_of(fp, k), "footprint": fp, "pop_series": series(dg),
             "ranks": {}, "peers": [],
             "facts": {"People · Census 2021": people_facts(dg, p), f"Today · estimates to {EST}": now_facts(dg, "cma"),
                       "Income & housing · Census 2021": money_facts(dg),
@@ -514,6 +525,16 @@ def build() -> None:
          "service is available instead (ISED National Broadband Data)"},
         {"what": "Faith by congregation (adherents counted where they worship)", "why": "Canada has no religion "
          "census of congregations; the Faith lenses use the 2021 Census question on each person's religion"},
+    ]
+    pending["layers"] = [
+        {"what": "Port tonnage", "why": "Statistics Canada publishes no current port-by-port cargo table; ports are "
+         "Natural Earth's, without tonnage"},
+        {"what": "Passengers at smaller airports", "why": "table 23-10-0253 suppresses or omits them; those airports "
+         "show no passenger count"},
+        {"what": "Freight by water and pipeline, and after 2017", "why": "the Canadian Freight Analysis Framework "
+         "(table 23-10-0142) covers for-hire truck, rail and air, to 2017"},
+        {"what": "Which service uses each military property", "why": "the Directory of Federal Real Property names "
+         "National Defence as custodian, not the Army, Navy or Air Force"},
     ]
     pending["always"] = [
         {"what": "GDP of census agglomerations (cities under 100,000)",

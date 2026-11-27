@@ -67,7 +67,7 @@ export function initPedia(data) {
         cities: "Cities not placed", state_capitals: "Capitals not marked", sources: "Sources that did not answer",
         city_gdp: "Metro areas without GDP", district_gdp: "Census divisions without GDP", oil_gas: "Oil & gas fields not placed",
         boundaries: "Boundaries", district_wellbeing: "Census divisions without wellbeing estimates",
-        not_applicable: "Measures of the U.S. map that do not apply in Canada" };
+        not_applicable: "Measures of the U.S. map that do not apply in Canada", layers: "Map layers" };
       const line = (x) => esc(Object.entries(x).filter(([k]) => k !== "why").map(([, v]) => v).join(" · ") + (x.why ? ` — ${x.why}` : ""));
       return `
       ${h2("pedia", "📖", "Pending data")}
